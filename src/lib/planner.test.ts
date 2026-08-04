@@ -9,6 +9,7 @@ import {
   formatRemaining,
   hasFailed,
   hydrateData,
+  shouldSendMissionNudge,
   shouldTriggerFailAlarm,
 } from './planner';
 
@@ -34,7 +35,7 @@ describe('planner', () => {
     expect(completion(day)).toEqual({ total: 2, done: 1, percentage: 50 });
   });
 
-  it('crea la scadenza usando l’orario del turno', () => {
+  it('crea la scadenza usando lâ€™orario del turno', () => {
     const deadline = deadlineFor('2026-07-27', '17:30');
     expect(deadline?.getFullYear()).toBe(2026);
     expect(deadline?.getMonth()).toBe(6);
@@ -48,7 +49,7 @@ describe('planner', () => {
     expect(formatRemaining(-1)).toBe('Turno terminato');
   });
 
-  it('calcola la serie consecutiva fino a ieri se oggi non è completo', () => {
+  it('calcola la serie consecutiva fino a ieri se oggi non Ã¨ completo', () => {
     const day25 = createDay('2026-07-25');
     const day26 = createDay('2026-07-26');
     const day27 = createDay('2026-07-27');
@@ -66,7 +67,7 @@ describe('planner', () => {
     ).toBe(2);
   });
 
-  it('segna GAME OVER quando il turno è finito e restano attività incomplete', () => {
+  it('segna GAME OVER quando il turno Ã¨ finito e restano attivitÃ  incomplete', () => {
     const day = createDay('2026-07-27', '17:30');
     day.tasks = [
       {
@@ -83,7 +84,7 @@ describe('planner', () => {
     expect(hasFailed(day, new Date(2026, 6, 27, 17, 29))).toBe(false);
   });
 
-  it('attiva l’allarme esattamente un minuto dopo la scadenza', () => {
+  it('attiva lâ€™allarme esattamente un minuto dopo la scadenza', () => {
     const day = createDay('2026-07-27', '19:13');
     day.tasks = [
       {
@@ -108,7 +109,41 @@ describe('planner', () => {
     ).toBe(false);
   });
 
-  it('riporta nel giorno successivo solo le attività incomplete', () => {
+  it('invia i popup ricorrenti alla frequenza configurata', () => {
+    const localTime = (hours: number, minutes: number, seconds = 0) =>
+      new Date(2026, 6, 28, hours, minutes, seconds);
+
+    const day = createDay('2026-07-28', '17:30');
+    day.tasks = [
+      {
+        id: '1',
+        title: 'Da completare',
+        priority: 'media',
+        completed: false,
+        createdAt: localTime(9, 0).toISOString(),
+      },
+    ];
+
+    expect(
+      shouldSendMissionNudge(day, localTime(9, 29, 59), 30),
+    ).toBe(false);
+    expect(
+      shouldSendMissionNudge(day, localTime(9, 30), 30),
+    ).toBe(true);
+
+    day.lastMissionNudgeAt = localTime(9, 30).toISOString();
+    expect(
+      shouldSendMissionNudge(day, localTime(9, 45), 30),
+    ).toBe(false);
+    expect(
+      shouldSendMissionNudge(day, localTime(10, 0), 30),
+    ).toBe(true);
+    expect(
+      shouldSendMissionNudge(day, localTime(17, 30), 30),
+    ).toBe(false);
+  });
+
+  it('riporta nel giorno successivo solo le attivitÃ  incomplete', () => {
     const previous = createDay('2026-07-27', '19:13');
     previous.tasks = [
       {
@@ -120,7 +155,7 @@ describe('planner', () => {
       },
       {
         id: 'completa',
-        title: 'Già conclusa',
+        title: 'GiÃ  conclusa',
         priority: 'bassa',
         completed: true,
         createdAt: 'prima',
@@ -147,7 +182,7 @@ describe('planner', () => {
     ]);
   });
 
-  it('migra i dati precedenti e riattiva l’allarme GAME OVER', () => {
+  it('migra i dati precedenti e riattiva lâ€™allarme GAME OVER', () => {
     const initial = createInitialData();
     const today = Object.keys(initial.days)[0];
     const day = initial.days[today];
@@ -165,9 +200,10 @@ describe('planner', () => {
     day.alarmTriggeredAt = new Date().toISOString();
 
     initial.settings.carryIncomplete = false;
-    const migrated = hydrateData({ ...initial, version: 3 });
-    expect(migrated.version).toBe(4);
+    const migrated = hydrateData({ ...initial, version: 4 });
+    expect(migrated.version).toBe(5);
     expect(migrated.settings.carryIncomplete).toBe(true);
+    expect(migrated.settings.periodicReminderMinutes).toBe(30);
     expect(migrated.days[today].alarmDismissed).toBe(false);
     expect(migrated.days[today].alarmTriggeredAt).toBeUndefined();
   });
