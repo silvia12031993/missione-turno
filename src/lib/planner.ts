@@ -25,7 +25,7 @@ export function createDay(date: string, shiftEnd = DEFAULT_SHIFT_END): DayRecord
 export function createInitialData(): AppData {
   const today = localDateKey();
   return {
-    version: 4,
+    version: 5,
     days: {
       [today]: createDay(today),
     },
@@ -35,6 +35,7 @@ export function createInitialData(): AppData {
       launchOnStartup: false,
       carryIncomplete: true,
       reminderMinutes: [60, 30, 10],
+      periodicReminderMinutes: 30,
     },
   };
 }
@@ -50,9 +51,9 @@ export function hydrateData(value: unknown): AppData {
   const days = { ...savedDays };
 
   // Le versioni precedenti potevano conservare un allarme già chiuso o
-  // attivato. Al primo avvio della versione 4 il giorno corrente viene sempre
+  // attivato. Al primo avvio della versione 5 il giorno corrente viene sempre
   // riarmato se contiene missioni incomplete, anche prima della scadenza.
-  if (candidate.version !== 4) {
+  if (candidate.version !== 5) {
     const today = localDateKey();
     const currentDay = days[today];
     if (
@@ -69,12 +70,17 @@ export function hydrateData(value: unknown): AppData {
   }
 
   return {
-    version: 4,
+    version: 5,
     days,
     settings: {
       ...defaults.settings,
       ...(candidate.settings || {}),
       carryIncomplete: true,
+      periodicReminderMinutes: [15, 30, 60].includes(
+        candidate.settings?.periodicReminderMinutes ?? 0,
+      )
+        ? candidate.settings?.periodicReminderMinutes ?? 30
+        : defaults.settings.periodicReminderMinutes,
       reminderMinutes: Array.isArray(candidate.settings?.reminderMinutes)
         ? candidate.settings.reminderMinutes.filter(
             (item): item is number => typeof item === 'number' && item > 0,
@@ -146,6 +152,40 @@ export function shouldTriggerFailAlarm(
   const snoozeWaiting =
     day.nextAlarmAt && new Date(day.nextAlarmAt).getTime() > now.getTime();
   return hasFailed(day, now) && !day.alarmDismissed && !snoozeWaiting;
+}
+
+export function shouldSendMissionNudge(
+  day: DayRecord,
+  now = new Date(),
+  intervalMinutes = 30,
+): boolean {
+  if (intervalMinutes <= 0 || !day.shiftEnd) return false;
+
+  const deadline = deadlineFor(day.date, day.shiftEnd);
+  const incompleteTasks = day.tasks.filter((task) => !task.completed);
+  if (
+    !deadline ||
+    incompleteTasks.length === 0 ||
+    now.getTime() >= deadline.getTime()
+  ) {
+    return false;
+  }
+
+  const lastNudge = day.lastMissionNudgeAt
+    ? new Date(day.lastMissionNudgeAt).getTime()
+    : Number.NaN;
+  const taskAnchors = incompleteTasks
+    .map((task) => new Date(task.createdAt).getTime())
+    .filter(Number.isFinite);
+  const [year, month, date] = day.date.split('-').map(Number);
+  const dayStart = new Date(year, month - 1, date).getTime();
+  const anchor = Number.isFinite(lastNudge)
+    ? lastNudge
+    : taskAnchors.length > 0
+      ? Math.min(...taskAnchors)
+      : dayStart;
+
+  return now.getTime() - anchor >= intervalMinutes * 60_000;
 }
 
 export function calculateStreak(
